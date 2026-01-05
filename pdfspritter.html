@@ -11,8 +11,13 @@
         .container { background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
         h1 { color: #2c3e50; text-align: center; }
         .upload-section { border: 2px dashed #3498db; padding: 20px; text-align: center; margin-bottom: 20px; border-radius: 5px; }
+        
+        .setting-section { margin-bottom: 20px; padding: 15px; background: #ebf5fb; border-radius: 4px; }
+        .setting-section label { font-weight: bold; display: block; margin-bottom: 5px; }
+        .filename-input { width: 100%; padding: 8px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; font-size: 1em; }
+
         .range-item { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 10px; background: #f9f9f9; border-radius: 4px; border: 1px solid #ddd; }
-        input[type="number"] { width: 60px; padding: 5px; }
+        input[type="number"] { width: 65px; padding: 5px; }
         button { cursor: pointer; padding: 10px 15px; border: none; border-radius: 4px; transition: 0.3s; }
         .add-btn { background-color: #27ae60; color: white; margin-bottom: 20px; }
         .add-btn:hover { background-color: #2ecc71; }
@@ -20,7 +25,7 @@
         .download-btn:hover { background-color: #2980b9; }
         .download-btn:disabled { background-color: #bdc3c7; cursor: not-allowed; }
         .remove-btn { background-color: #e74c3c; color: white; padding: 5px 10px; }
-        .info { font-size: 0.9em; color: #7f8c8d; margin-bottom: 10px; }
+        .info { font-size: 0.9em; color: #7f8c8d; margin-top: 5px; }
     </style>
 </head>
 <body>
@@ -31,6 +36,12 @@
     <div class="upload-section">
         <input type="file" id="pdf-upload" accept="application/pdf">
         <p id="page-count-info" class="info">PDFを選択してください</p>
+    </div>
+
+    <div class="setting-section">
+        <label for="prefix-input">保存ファイル名の接頭辞（共通部分）:</label>
+        <input type="text" id="prefix-input" class="filename-input" placeholder="例: 分割済み資料">
+        <p class="info">※ 実際のファイル名は「接頭辞_part1_1-3.pdf」のようになります。</p>
     </div>
 
     <div id="ranges-container">
@@ -53,6 +64,11 @@
         const file = e.target.files[0];
         if (!file) return;
 
+        // 1. 接頭辞に元のファイル名をセット（拡張子抜き）
+        const fileNameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+        document.getElementById('prefix-input').value = fileNameWithoutExt;
+
+        // 2. PDFの読み込み
         originalPdfBytes = await file.arrayBuffer();
         const pdfDoc = await PDFDocument.load(originalPdfBytes);
         totalPages = pdfDoc.getPageCount();
@@ -60,7 +76,7 @@
         document.getElementById('page-count-info').innerText = `全 ${totalPages} ページを読み込みました。`;
         document.getElementById('download-all-btn').disabled = false;
         
-        // 初期状態で1つ範囲を追加
+        // 初回のみ入力行を追加
         if (document.getElementById('ranges-container').children.length === 0) {
             addRangeRow();
         }
@@ -75,7 +91,7 @@
             <span>範囲:</span>
             <input type="number" class="start-page" placeholder="開始" min="1" max="${totalPages}" value="1">
             <span>〜</span>
-            <input type="number" class="end-page" placeholder="終了" min="1" max="${totalPages}" value="${totalPages}">
+            <input type="number" class="end-page" placeholder="終了" min="1" max="${totalPages}" value="${totalPages || ''}">
             <button class="remove-btn" onclick="this.parentElement.remove()">削除</button>
         `;
         container.appendChild(div);
@@ -88,6 +104,7 @@
         if (!originalPdfBytes) return;
 
         const btn = document.getElementById('download-all-btn');
+        const prefix = document.getElementById('prefix-input').value || "split";
         btn.innerText = "処理中...";
         btn.disabled = true;
 
@@ -100,15 +117,13 @@
                 const end = parseInt(rangeElements[i].querySelector('.end-page').value);
 
                 if (isNaN(start) || isNaN(end) || start < 1 || end > totalPages || start > end) {
-                    alert(`範囲設定が正しくありません (セット ${i + 1})`);
+                    alert(`範囲設定が正しくありません (セット ${i + 1})\n1から${totalPages}の間で指定してください。`);
                     throw new Error("Invalid Range");
                 }
 
-                // 新しいPDFの作成
                 const newPdf = await PDFDocument.create();
                 const sourcePdf = await PDFDocument.load(originalPdfBytes);
                 
-                // ページインデックスは0から始まるため -1 する
                 const pageIndices = [];
                 for (let p = start - 1; p < end; p++) {
                     pageIndices.push(p);
@@ -118,14 +133,15 @@
                 copiedPages.forEach(page => newPdf.addPage(page));
 
                 const pdfBytes = await newPdf.save();
-                zip.file(`split_part_${i + 1}_page${start}-${end}.pdf`, pdfBytes);
+                // ファイル名の組み立て
+                const fileName = `${prefix}_part${i + 1}_${start}-${end}.pdf`;
+                zip.file(fileName, pdfBytes);
             }
 
-            // ZIPの生成と保存
             const content = await zip.generateAsync({ type: "blob" });
             const link = document.createElement('a');
             link.href = URL.createObjectURL(content);
-            link.download = "split_pdfs.zip";
+            link.download = `${prefix}_split_files.zip`;
             link.click();
 
         } catch (error) {
